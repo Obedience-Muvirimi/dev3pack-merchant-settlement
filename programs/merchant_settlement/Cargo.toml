@@ -1,0 +1,21 @@
+[package]
+name = "merchant_settlement"
+version = "0.1.0"
+description = "Fixed-amount merchant invoices and SPL token settlement on Solana"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "merchant_settlement"
+
+[features]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+default = []
+
+[dependencies]
+anchor-lang = "0.31.1"
+anchor-spl = { version = "0.31.1", features = ["associated_token", "token"] }
