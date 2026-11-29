@@ -5,6 +5,7 @@ import {
   getAccount,
   getMint,
 } from "@solana/spl-token";
+import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import {
@@ -52,6 +53,22 @@ type MetadataMap = Record<string, InvoiceMetadata>;
 type PaymentState = "idle" | "awaiting" | "confirming" | "settled" | "error";
 
 const META_STORAGE_KEY = "patala-invoice-metadata-v1";
+
+function WalletInstallNotice({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <div className="notice notice-warning wallet-connection-notice" role="alert">
+      <WarningIcon />
+      <span>
+        Phantom is not detected in this browser.{" "}
+        <a href="https://phantom.app/download" target="_blank" rel="noreferrer">
+          Install Phantom
+        </a>
+        , unlock your wallet, then reload this page and connect again.
+      </span>
+      <button aria-label="Dismiss wallet notice" onClick={onDismiss}>×</button>
+    </div>
+  );
+}
 
 function readMetadata(): MetadataMap {
   try {
@@ -130,7 +147,7 @@ async function findPaidSignature(
 
 function App() {
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction, disconnect } = useWallet();
+  const { wallets, publicKey, connected, sendTransaction, disconnect } = useWallet();
   const { setVisible } = useWalletModal();
   const [programAvailable, setProgramAvailable] = useState<boolean | null>(null);
   const [programMessage, setProgramMessage] = useState("");
@@ -145,8 +162,19 @@ function App() {
   const [exporting, setExporting] = useState(false);
   const [createdInvoice, setCreatedInvoice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"invoices" | "demo">("invoices");
+  const [walletHelpVisible, setWalletHelpVisible] = useState(false);
 
   const invoiceQuery = new URLSearchParams(window.location.search).get("invoice");
+  function openWallet() {
+    const phantom = wallets.find(({ adapter }) => adapter.name === "Phantom");
+    if (phantom?.readyState === WalletReadyState.NotDetected) {
+      setWalletHelpVisible(true);
+      return;
+    }
+    setWalletHelpVisible(false);
+    setVisible(true);
+  }
+
   const merchantConfig = useMemo(
     () => (publicKey ? deriveMerchantConfig(publicKey) : null),
     [publicKey],
@@ -270,7 +298,7 @@ function App() {
     setAppError("");
     setCreatedInvoice(null);
     if (!publicKey || !merchantConfig) {
-      setVisible(true);
+      openWallet();
       return;
     }
     if (!programAvailable) {
@@ -449,14 +477,19 @@ function App() {
 
   if (isCheckout && invoiceQuery) {
     return (
-      <CheckoutView
-        invoiceAddress={invoiceQuery}
-        zarDisplay={new URLSearchParams(window.location.search).get("zar") || ""}
-        programAvailable={programAvailable}
-        programMessage={programMessage}
-        sendAndConfirm={sendAndConfirm}
-        onOpenWallet={() => setVisible(true)}
-      />
+      <>
+        {walletHelpVisible && (
+          <WalletInstallNotice onDismiss={() => setWalletHelpVisible(false)} />
+        )}
+        <CheckoutView
+          invoiceAddress={invoiceQuery}
+          zarDisplay={new URLSearchParams(window.location.search).get("zar") || ""}
+          programAvailable={programAvailable}
+          programMessage={programMessage}
+          sendAndConfirm={sendAndConfirm}
+          onOpenWallet={openWallet}
+        />
+      </>
     );
   }
 
@@ -474,7 +507,7 @@ function App() {
           </a>
           <button
             className={`wallet-button ${connected ? "connected" : ""}`}
-            onClick={() => (connected ? void disconnect() : setVisible(true))}
+            onClick={() => (connected ? void disconnect() : openWallet())}
           >
             <WalletIcon />
             {connected && publicKey ? shorten(publicKey.toBase58()) : "Connect wallet"}
@@ -505,6 +538,9 @@ function App() {
           </div>
         </section>
 
+        {walletHelpVisible && (
+          <WalletInstallNotice onDismiss={() => setWalletHelpVisible(false)} />
+        )}
         {programMessage && <div className="notice notice-warning"><WarningIcon /><span>{programMessage}</span></div>}
         {appError && <div className="notice notice-error"><WarningIcon /><span>{appError}</span><button aria-label="Dismiss" onClick={() => setAppError("")}>×</button></div>}
 
@@ -620,7 +656,7 @@ function App() {
                 </div>
               </div>
               {!connected ? (
-                <EmptyState icon={<WalletIcon />} title="Connect your merchant wallet" text="Your invoices will appear here as soon as your wallet is connected." action={<button className="text-action" onClick={() => setVisible(true)}>Connect wallet <ArrowIcon /></button>} />
+                <EmptyState icon={<WalletIcon />} title="Connect your merchant wallet" text="Your invoices will appear here as soon as your wallet is connected." action={<button className="text-action" onClick={openWallet}>Connect wallet <ArrowIcon /></button>} />
               ) : invoices.length === 0 ? (
                 <EmptyState icon={<InvoiceIcon />} title="Your ledger starts here" text={programAvailable ? "Create your first invoice and share a payment link with your customer." : "Deploy your program to Devnet, then your invoice activity will show here."} />
               ) : (

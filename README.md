@@ -1,40 +1,254 @@
-# Dev3pack Merchant Settlement
+# Patala - Merchant Settlement
 
-An Anchor program for merchant-specific, fixed-amount SPL Token invoices. A merchant registers one classic SPL mint and receives payments into an associated token account (ATA) owned by the merchant configuration PDA. Settlement uses `TransferChecked`; the token transfer and invoice state transition are atomic.
+Patala is a Solana merchant settlement demo for creating fixed-amount, merchant-specific invoices and settling them with a Devnet SPL Token mint. The merchant creates an invoice in the browser, shares a checkout link, and the buyer pays the exact on-chain amount. The SPL Token transfer and invoice state change happen atomically in the Anchor program.
 
-Devnet tokens are for testing and do not represent real USDC or monetary value. Configure the intended Devnet mint explicitly; never rely on a token's name or symbol.
+The default settlement asset is configured in the app as a classic SPL mint at:
 
-## Architecture
+- Mint: `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`
+- Program: `8xNxMMmC29qQNfhkNqmvk6ACAaRKYoLbeRKLdZTFLjzu`
+- Network: Solana Devnet
 
-- `src/` contains the Devnet merchant dashboard, buyer checkout, and browser-side Anchor instruction builders.
-- `programs/merchant_settlement/src/lib.rs` exposes the Anchor program entrypoints.
-- `state.rs`, `errors.rs`, and `events.rs` define account state, custom errors, and reconciliation events.
-- `instructions/` contains one context and handler per instruction.
-- `migrations/deploy.ts` is intentionally limited to provider setup; merchant initialization requires a merchant-selected mint and is performed by the application.
-- `MerchantConfig` PDA: `[b"merchant", authority_pubkey]`.
-- Merchant vault: classic SPL ATA for `merchant_config` and the selected mint.
-- `Invoice` PDA: `[b"invoice", merchant_config_pubkey, invoice_id.to_le_bytes()]`.
-- Invoice IDs are supplied by the merchant. ID `0` is valid; the PDA prevents reuse.
-- Invoice references are non-empty UTF-8 strings of at most 64 bytes.
-- Allowed state transitions are `Pending -> Paid` and `Pending -> Cancelled`.
-- Settlement emits `InvoicePaid`; transaction signatures belong to confirmed Solana transaction metadata, not invoice state.
+Devnet tokens have no real monetary value. The app and documentation refer to the configured Devnet mint as USDC only for a consistent demo label; the mint address is the source of truth.
 
-Instructions: `initialize_merchant()`, `create_invoice(invoice_id, amount, reference)`, `settle_invoice(amount)`, and `cancel_invoice()`.
+## Product behavior
 
-## Build and test on Windows
+### Merchant workspace
 
-Use Ubuntu in WSL for Solana/Anchor commands. The Windows checkout is available at `/mnt/c/Users/Batsi/Desktop/dev3pack-merchant-settlement`.
+- Connect a supported wallet through the Phantom wallet adapter.
+- The app derives a merchant configuration PDA from the connected wallet.
+- Creating the first invoice initializes the merchant configuration and its merchant-controlled token vault, or verifies an existing configuration.
+- Create invoices with:
+  - A positive token amount with up to six decimal places.
+  - A non-empty order reference of 1-64 UTF-8 bytes.
+  - An optional ZAR display reference.
+- Copy or open a shareable checkout link.
+- View pending, paid, and cancelled invoices in a live ledger.
+- Cancel only pending invoices.
+- Export paid invoices and their available transaction signatures to CSV.
+- Refresh the ledger from Solana every 15 seconds and after confirmed log activity.
+
+The ZAR display reference is browser-only metadata stored in `localStorage`. It is shown for context, never interpreted as an exchange rate, and is not included in the on-chain invoice.
+
+### Buyer checkout
+
+- Open `?invoice=<invoice-public-key>` to load an invoice directly from Devnet.
+- Confirm that the invoice, merchant, mint, and vault match the configured app values.
+- Connect a buyer wallet.
+- The app creates the buyer's associated token account if it does not already exist.
+- Approve one `TransferChecked` transaction for the exact invoice amount.
+- The invoice becomes paid only after the confirmed transaction updates it on-chain.
+- Paid checkouts display the transaction link from Solana Explorer.
+
+Browser signatures, ZAR display values, and local metadata are convenience data. Solana account state is authoritative.
+
+## Full on-chain specification
+
+### Supported instructions
+
+| Instruction | Inputs | Result |
+| --- | --- | --- |
+| `initialize_merchant` | Settlement mint and wallet authority | Creates the merchant PDA and associated token vault |
+| `create_invoice` | `u64` invoice ID, `u64` base-unit amount, UTF-8 reference | Creates a unique pending invoice PDA |
+| `settle_invoice` | Exact invoice amount in base units | Transfers tokens and changes the invoice to `Paid` |
+| `cancel_invoice` | No payment parameters | Changes a pending invoice to `Cancelled` |
+
+### Account model
+
+`MerchantConfig` PDA:
+
+```text
+[b"merchant", merchant_authority_pubkey]
+```
+
+It stores:
+
+- Merchant authority public key
+- Settlement mint public key
+- Merchant vault public key
+- PDA canonical bump
+- Configuration schema version
+
+The merchant vault is a classic SPL Associated Token Account owned by the merchant configuration PDA. It is derived for the configured settlement mint and the original SPL Token Program.
+
+`Invoice` PDA:
+
+```text
+[b"invoice", merchant_config_pubkey, invoice_id.to_le_bytes()]
+```
+
+Each invoice stores:
+
+- Merchant configuration public key
+- `u64` invoice ID
+- `u64` amount in mint base units
+- UTF-8 reference
+- Status
+- Payer public key
+- Created, paid, and cancelled Unix timestamps
+- PDA canonical bump
+
+The invoice ID is supplied by the merchant. `0` is valid, but an invoice PDA can be initialized only once. Replay is prevented because the invoice account already exists.
+
+### State and payment rules
+
+- Invoice status values are `Pending`, `Paid`, and `Cancelled`.
+- Allowed transitions are:
+  - `Pending -> Paid`
+  - `Pending -> Cancelled`
+- Terminal states cannot be changed or paid again.
+- Only the merchant authority may create or cancel invoices for its merchant PDA.
+- Invoice creation requires an amount greater than zero.
+- Reference strings must be non-empty and at most 64 UTF-8 bytes.
+- Settlement requires the supplied amount to exactly equal the invoice amount.
+- The buyer must sign, own the buyer token account, and use the configured mint.
+- Settlement uses `TransferChecked` with the mint's actual decimals.
+- The merchant vault must equal the vault stored in the merchant configuration and must be the mint-specific associated token account owned by the merchant PDA.
+- A transfer failure rolls back the complete transaction, including any invoice state update.
+- Only the original `TOKEN_PROGRAM_ID` is accepted. Token-2022 is outside the supported scope.
+
+### Events and timestamps
+
+The program emits:
+
+- `InvoiceCreated`
+- `InvoicePaid`
+- `InvoiceCancelled`
+
+`InvoicePaid` is the evidence used by the checkout and ledger to link a confirmed payment to an invoice. The browser scans confirmed transaction metadata for the paid-event discriminator and obtains the transaction signature for the explorer and CSV export.
+
+The transaction signature is not stored in the invoice account. It is derived from confirmed Solana transaction history and cached in browser `localStorage` when available.
+
+## Account sizes
+
+Anchor discriminators are included in the sizes:
+
+| Account | Size |
+| --- | ---: |
+| `MerchantConfig` | 106 bytes |
+| `Invoice` | 182 bytes |
+
+The merchant configuration stores authority, mint, vault, bump, and schema version. The invoice layout stores merchant, ID, amount, reference, status, payer, timestamps, and bump.
+
+## Source layout
+
+```text
+src/
+  App.tsx         React wallet, merchant ledger, checkout, and CSV export UI
+  chain.ts        Public-key derivation, account decoding, and instruction builders
+  main.tsx        Solana wallet and RPC providers
+  styles.css     Application styles
+programs/
+  merchant_settlement/
+    src/
+      lib.rs                    Anchor entrypoints and unit checks
+      state.rs                  Account types and schema sizes
+      errors.rs                 Program error codes
+      events.rs                 Reconciliation event types
+      instructions/             Instruction contexts and handlers
+tests/
+  merchant_settlement.ts         TypeScript integration tests
+migrations/
+  deploy.ts                      Provider setup only
+```
+
+`migrations/deploy.ts` does not initialize a merchant because that operation requires a merchant-selected mint and authority. The React app performs merchant initialization and invoice creation together.
+
+## Prerequisites
+
+For the browser app:
+
+- Node.js 18 or newer
+- npm
+- A Solana wallet browser extension, with the Devnet cluster selected
+
+For Anchor tests and deployment:
+
+- Rust and Cargo
+- Solana CLI
+- Anchor CLI
+- Ubuntu through WSL is recommended on Windows
+
+On Windows, use an Ubuntu/WSL shell for Solana and Anchor commands. The repo can be reached through `/mnt/c/...`, for example:
 
 ```bash
 cd /mnt/c/Users/Batsi/Desktop/dev3pack-merchant-settlement
+```
+
+Install the JavaScript dependencies:
+
+```bash
 npm install
+```
+
+## Run the web app
+
+Start the Vite development server:
+
+```bash
+npm run dev
+```
+
+Open the URL printed by Vite, normally `http://localhost:5173/`.
+
+The app uses this default configuration:
+
+```text
+VITE_PROGRAM_ID=8xNxMMmC29qQNfhkNqmvk6ACAaRKYoLbeRKLdZTFLjzu
+VITE_RPC_ENDPOINT=https://api.devnet.solana.com
+```
+
+To use another deployed program or RPC provider, create `.env.local` in the repository root:
+
+```dotenv
+VITE_PROGRAM_ID=YOUR_DEVNET_PROGRAM_ID
+VITE_RPC_ENDPOINT=https://your-devnet-rpc.example
+```
+
+Restart Vite after changing environment variables.
+
+The configured mint is fixed in `src/chain.ts` and is not currently an environment variable. For a different mint, update `SETTLEMENT_MINT` and the app UI labels consistently.
+
+Production-style build:
+
+```bash
+npm run build
+npm run preview
+```
+
+## Run tests
+
+Run Rust account-size and reference checks:
+
+```bash
 cargo test
+```
+
+Use WSL for the Solana toolchain. Run the complete Anchor integration suite against the temporary local validator:
+
+```bash
 anchor test
 ```
 
-`anchor test` builds and deploys to a temporary local validator, then runs the TypeScript integration suite. It exercises merchant/vault initialization, exact payment, under/overpayment, replay, invalid mint/owner/vault, insufficient funds and rollback, invoice ID uniqueness, reference and zero-amount checks, cancellation authorization and terminal states, timestamps, and `u64::MAX` invoice storage.
+The npm test script can also be invoked directly after a local validator and deployed test program are available:
 
-If the SBF toolchain reports a missing or corrupted platform-tools installation, repair it and retry:
+```bash
+npm test
+```
+
+The integration suite covers:
+
+- Merchant and vault initialization
+- Exact payment
+- Underpayment and overpayment
+- Replay and duplicate invoice IDs
+- Invalid mint, buyer account, owner, and merchant vault
+- Insufficient funds and transaction rollback
+- Reference and zero-amount validation
+- Cancellation authorization and terminal states
+- Timestamps
+- Maximum `u64` invoice storage
+
+If SBF platform tools are missing or corrupted:
 
 ```bash
 cargo build-sbf --force-tools-install
@@ -42,9 +256,9 @@ anchor build
 anchor test
 ```
 
-## Devnet deployment
+## Deploy to Devnet
 
-First verify the configured program ID matches the keypair you control:
+Verify that the configured program ID is the public key for the keypair you control:
 
 ```bash
 solana config set --url devnet
@@ -52,7 +266,7 @@ solana address
 anchor keys list
 ```
 
-If you do not already have the matching program keypair, create one and sync its public key into `declare_id!` and `Anchor.toml` (this changes the program ID):
+If the program keypair does not exist, create it and synchronize the program ID:
 
 ```bash
 mkdir -p target/deploy
@@ -60,7 +274,9 @@ solana-keygen new --no-bip39-passphrase -o target/deploy/merchant_settlement-key
 anchor keys sync
 ```
 
-Keep the program keypair private and do not commit it. Then build and deploy:
+Do not commit `target/deploy/merchant_settlement-keypair.json` or any private key.
+
+Build and deploy:
 
 ```bash
 anchor build
@@ -68,35 +284,37 @@ solana config set --url https://api.devnet.solana.com
 solana address
 ```
 
-Fund the displayed wallet address using the [Solana Devnet Faucet](https://faucet.solana.com/), then run:
+Fund the displayed wallet through the [Solana Devnet Faucet](https://faucet.solana.com/), then deploy:
 
 ```bash
 solana balance
 anchor deploy --provider.cluster devnet
 ```
 
-## Web app
+If `declare_id!`, `Anchor.toml`, or the browser environment use different program IDs, the app, deployed program, and on-chain PDAs will not agree. Keep all of them synchronized.
 
-The React/Vite app connects to Solana Devnet, creates fixed-amount invoices, and settles them using the configured classic SPL mint. Start it with:
+## Five-step Devnet demo
 
-```bash
-npm run dev
-```
+1. Open Patala and connect a merchant wallet.
+2. Confirm the displayed Devnet mint and create an invoice with a positive amount and order reference.
+3. Copy the generated payment link and open it as the buyer.
+4. Connect a funded buyer wallet, approve the exact token transfer, and wait for confirmed status.
+5. Return to the merchant ledger and show the Paid state, then export settled invoices to CSV.
 
-By default the app uses the program ID from `lib.rs` and settlement mint `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`. The program must be deployed to Devnet before creating invoices or settling them. If the deployed ID differs, set `VITE_PROGRAM_ID` to that address and restart Vite. Optionally set `VITE_RPC_ENDPOINT` to a Devnet RPC URL. A ZAR display reference is optional, manually entered, and never converted or sent on-chain.
+For buyer testing, ensure the buyer wallet has a balance of the configured Devnet mint. The app creates the buyer associated token account, but it does not fund the account.
 
-### Five-step Devnet demo
+## Scope and limitations
 
-1. Open the app on Devnet, connect the merchant wallet, and show the selected settlement mint.
-2. Create an invoice with a token amount, order reference, and optional ZAR display reference; show the pending ledger entry.
-3. Copy the generated payment link and open it as the buyer; point out that the token amount is exact and the ZAR figure is display-only.
-4. Connect a funded buyer wallet, approve the payment, and show the wallet prompt followed by Devnet confirmation and the explorer link.
-5. Return to the merchant ledger, show the paid status, then export settled invoices to CSV.
+Patala deliberately does not implement:
 
-## Handoff
+- Withdrawals or merchant claims
+- Refunds
+- Partial payments
+- Invoice editing
+- Token-2022
+- Fiat exchange-rate conversion
+- Server-side invoice storage
+- Production authentication
+- Real-world stablecoin issuance or custody
 
-- Current program ID: `8xNxMMmC29qQNfhkNqmvk6ACAaRKYoLbeRKLdZTFLjzu`.
-- Program-owned account sizes include the 8-byte Anchor discriminator: `MerchantConfig` 106 bytes, `Invoice` 182 bytes.
-- Merchant config stores authority, settlement mint, vault, canonical bump, and schema version.
-- Invoice stores merchant, `u64` ID and base-unit amount, bounded reference, status, payer, lifecycle timestamps, and canonical bump.
-- The program accepts only the original SPL Token Program. It does not implement withdrawals, refunds, Token-2022, partial payments, or invoice edits.
+Browser-only ZAR display values and cached transaction signatures are not an authoritative ledger. Use on-chain account state and Solana transaction history for reconciliation.

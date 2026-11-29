@@ -78,6 +78,8 @@ svg { width: 18px; height: 18px; display: block; }
 .notice-warning { color: #75551b; background: #fff6db; border: 1px solid #f0dfab; }
 .notice-error { position: relative; color: #a63e39; background: #fff0ef; border: 1px solid #f3d0ce; }
 .notice-error button { margin-left: auto; padding: 0 4px; border: 0; color: inherit; background: none; font-size: 20px; line-height: 16px; }
+.wallet-connection-notice { position: fixed; z-index: 10001; bottom: 18px; left: 50%; width: min(620px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); box-shadow: 0 8px 28px rgba(20, 40, 30, .16); }
+.wallet-connection-notice a { color: inherit; font-weight: 700; text-decoration: underline; }
 
 .section-heading { display: flex; justify-content: space-between; align-items: flex-end; margin: 27px 0 15px; }
 .muted-eyebrow { color: #88958e; }

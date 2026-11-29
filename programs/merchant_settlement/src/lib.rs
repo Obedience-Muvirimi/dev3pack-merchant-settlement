@@ -1,3 +1,6 @@
+// Anchor 0.31 emits deprecated `AccountInfo::realloc` in generated program code.
+#![allow(deprecated)]
+
 use anchor_lang::prelude::*;
 
 pub mod errors;
