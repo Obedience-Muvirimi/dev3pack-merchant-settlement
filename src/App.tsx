@@ -90,6 +90,14 @@ function errorText(error: unknown): string {
   return "The request could not be completed. Check your wallet and Devnet connection.";
 }
 
+function isBlockhashExpiryError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "TransactionExpiredBlockheightExceededError" ||
+      /block height exceeded|blockhash not found/i.test(error.message))
+  );
+}
+
 function shorten(value: string, start = 5, end = 5): string {
   return `${value.slice(0, start)}...${value.slice(-end)}`;
 }
@@ -283,10 +291,48 @@ function App() {
       preflightCommitment: "confirmed",
     });
     onSignature?.(signature);
-    const confirmation = await connection.confirmTransaction(
-      { signature, ...latestBlockhash },
-      "confirmed",
-    );
+    let confirmation;
+    try {
+      confirmation = await connection.confirmTransaction(
+        { signature, ...latestBlockhash },
+        "confirmed",
+      );
+    } catch (error) {
+      if (!isBlockhashExpiryError(error)) throw error;
+
+      let status;
+      try {
+        status = (
+          await connection.getSignatureStatuses([signature], {
+            searchTransactionHistory: true,
+          })
+        ).value[0];
+      } catch {
+        throw new Error(
+          `Devnet could not confirm the transaction before its blockhash expired. Check signature ${signature} in Explorer before retrying.`,
+        );
+      }
+
+      if (status?.err) {
+        throw new Error(
+          `Devnet rejected the transaction: ${JSON.stringify(status.err)}`,
+        );
+      }
+      if (
+        status?.confirmationStatus === "confirmed" ||
+        status?.confirmationStatus === "finalized"
+      ) {
+        return signature;
+      }
+      if (status) {
+        throw new Error(
+          `Transaction ${signature} was submitted but is not confirmed yet. Check its status in Explorer before retrying.`,
+        );
+      }
+      throw new Error(
+        `Transaction ${signature} expired before confirmation. If it did not land, try again to sign a fresh transaction.`,
+      );
+    }
     if (confirmation.value.err) {
       throw new Error(`Devnet rejected the transaction: ${JSON.stringify(confirmation.value.err)}`);
     }
@@ -836,6 +882,7 @@ function CheckoutView({
 
   async function handlePay() {
     setPaymentError("");
+    setSignature("");
     if (!connected || !publicKey) {
       setPaymentState("awaiting");
       onOpenWallet();
@@ -956,7 +1003,26 @@ function CheckoutView({
                     </span>
                     <span><b>{paymentStatusLabel(paymentState)}</b><small>{paymentStatusDetail(paymentState, wallet?.adapter.name)}</small></span>
                   </div>
-                  {paymentError && <div className="inline-error"><WarningIcon /> {paymentError}</div>}
+                  {paymentError && (
+                    <div className="inline-error">
+                      <WarningIcon />
+                      <span>
+                        {paymentError}
+                        {signature && (
+                          <>
+                            {" "}
+                            <a
+                              href={explorerTransactionUrl(signature)}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Check signature in Explorer
+                            </a>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                  )}
                   <button className="primary-button pay-button" onClick={() => void handlePay()} disabled={paymentState === "confirming"}>
                     {paymentState === "confirming" ? <><Spinner /> Confirming on Devnet</> : connected ? <>Pay {formatTokenAmount(invoice.amount, decimals)} USDC <ArrowIcon /></> : <><WalletIcon /> Connect wallet to pay</>}
                   </button>
