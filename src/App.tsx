@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_SIZE,
   ASSOCIATED_TOKEN_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
@@ -24,6 +25,7 @@ import {
 import {
   DEFAULT_TOKEN_DECIMALS,
   INVOICE_ACCOUNT_SIZE,
+  MERCHANT_CONFIG_ACCOUNT_SIZE,
   PAID_EVENT_DISCRIMINATOR,
   PROGRAM_ID,
   SETTLEMENT_MINT,
@@ -282,11 +284,33 @@ function App() {
   async function sendAndConfirm(
     transaction: Transaction,
     onSignature?: (signature: string) => void,
+    requiredRentLamports = 0,
   ): Promise<string> {
     if (!publicKey) throw new Error("Connect a wallet to continue.");
     transaction.feePayer = publicKey;
     const latestBlockhash = await connection.getLatestBlockhash("confirmed");
     transaction.recentBlockhash = latestBlockhash.blockhash;
+    const feeResponse = await connection.getFeeForMessage(
+      transaction.compileMessage(),
+      "confirmed",
+    );
+    const feeLamports = feeResponse.value;
+    if (feeLamports === null) {
+      throw new Error("Could not estimate the Devnet transaction fee. Please try again.");
+    }
+    const balanceLamports = await connection.getBalance(publicKey, "confirmed");
+    const requiredBalanceLamports = feeLamports + requiredRentLamports;
+    if (balanceLamports < requiredBalanceLamports) {
+      throw new Error(
+        `Not enough native Devnet SOL. This transaction needs at least ${formatTokenAmount(
+          BigInt(requiredBalanceLamports),
+          9,
+        )} SOL for fees and account rent; your wallet has ${formatTokenAmount(
+          BigInt(balanceLamports),
+          9,
+        )} SOL. Fund this wallet with Devnet SOL—USDC cannot pay Solana fees or rent—then try again.`,
+      );
+    }
     const signature = await sendTransaction(transaction, connection, {
       preflightCommitment: "confirmed",
     });
@@ -371,7 +395,20 @@ function App() {
       const configInfo = await connection.getAccountInfo(merchantConfig, "confirmed");
       const vault = deriveVault(SETTLEMENT_MINT, merchantConfig);
       const transaction = new Transaction();
+      let requiredRentLamports =
+        await connection.getMinimumBalanceForRentExemption(
+          INVOICE_ACCOUNT_SIZE,
+          "confirmed",
+        );
       if (!configInfo) {
+        const [merchantConfigRent, vaultRent] = await Promise.all([
+          connection.getMinimumBalanceForRentExemption(
+            MERCHANT_CONFIG_ACCOUNT_SIZE,
+            "confirmed",
+          ),
+          connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE, "confirmed"),
+        ]);
+        requiredRentLamports += merchantConfigRent + vaultRent;
         transaction.add(
           initializeMerchantInstruction(
             publicKey,
@@ -403,7 +440,11 @@ function App() {
           reference.trim(),
         ),
       );
-      const signature = await sendAndConfirm(transaction);
+      const signature = await sendAndConfirm(
+        transaction,
+        undefined,
+        requiredRentLamports,
+      );
       const address = invoiceAddress.toBase58();
       updateMetadata(address, {
         zarDisplay: zarDisplay.trim(),
@@ -781,6 +822,7 @@ function CheckoutView({
   sendAndConfirm: (
     transaction: Transaction,
     onSignature?: (signature: string) => void,
+    requiredRentLamports?: number,
   ) => Promise<string>;
   onOpenWallet: () => void;
 }) {
@@ -905,7 +947,13 @@ function CheckoutView({
       )[0];
       const transaction = new Transaction();
       const buyerAccountInfo = await connection.getAccountInfo(buyerTokenAccount, "confirmed");
+      let requiredRentLamports = 0;
       if (!buyerAccountInfo) {
+        requiredRentLamports =
+          await connection.getMinimumBalanceForRentExemption(
+            ACCOUNT_SIZE,
+            "confirmed",
+          );
         transaction.add(
           createAssociatedTokenAccountIdempotentInstruction(
             publicKey,
@@ -937,7 +985,7 @@ function CheckoutView({
       await sendAndConfirm(transaction, (submittedSignature) => {
         setSignature(submittedSignature);
         setPaymentState("confirming");
-      });
+      }, requiredRentLamports);
       setInvoice({ ...invoice, status: "paid", payer: publicKey, paidAt: Math.floor(Date.now() / 1000) });
       setPaymentState("settled");
     } catch (error) {

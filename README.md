@@ -38,6 +38,7 @@ The ZAR display reference is browser-only metadata stored in `localStorage`. It 
 - Approve one `TransferChecked` transaction for the exact invoice amount.
 - The invoice becomes paid only after the confirmed transaction updates it on-chain.
 - Paid checkouts display the transaction link from Solana Explorer.
+- Merchants and buyers need native Devnet SOL for transaction fees and any new accounts' rent; USDC cannot cover these costs.
 
 Browser signatures, ZAR display values, and local metadata are convenience data. Solana account state is authoritative.
 
@@ -327,7 +328,7 @@ If `declare_id!`, `Anchor.toml`, or the browser environment use different progra
 4. Connect a funded buyer wallet, approve the exact token transfer, and wait for confirmed status.
 5. Return to the merchant ledger and show the Paid state, then export settled invoices to CSV.
 
-For buyer testing, ensure the buyer wallet has a balance of the configured Devnet mint. The app creates the buyer associated token account, but it does not fund the account.
+For testing, ensure the merchant and buyer wallets have native Devnet SOL for fees and account rent, as well as a balance of the configured Devnet mint where needed. The app creates merchant and buyer token accounts when required, but it does not fund wallets. The app checks available SOL before submitting and reports the shortfall.
 
 ## Scope and limitations
 

@@ -20,6 +20,7 @@ export const SETTLEMENT_MINT = new PublicKey(
   "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
 );
 export const DEFAULT_TOKEN_DECIMALS = 6;
+export const MERCHANT_CONFIG_ACCOUNT_SIZE = 106;
 export const INVOICE_ACCOUNT_SIZE = 182;
 export const PAID_EVENT_DISCRIMINATOR = new Uint8Array([
   0xc8, 0xd3, 0xa8, 0xaa, 0x2e, 0x52, 0x53, 0xba,
@@ -122,7 +123,7 @@ export function deriveInvoice(
 }
 
 export function decodeMerchantConfig(data: Uint8Array): MerchantConfigRecord {
-  if (data.length < 106) {
+  if (data.length < MERCHANT_CONFIG_ACCOUNT_SIZE) {
     throw new Error("Merchant configuration account is shorter than expected.");
   }
   return {
