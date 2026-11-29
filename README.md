@@ -215,6 +215,32 @@ npm run build
 npm run preview
 ```
 
+## Deploy on Vercel
+
+The repository includes `vercel.json` for Vite builds and client-side routing.
+
+1. Import `Obedience-Muvirimi/dev3pack-merchant-settlement` into Vercel.
+2. Keep the framework preset as `Vite`.
+3. Set the production environment variables:
+
+```text
+VITE_PROGRAM_ID=8xNxMMmC29qQNfhkNqmvk6ACAaRKYoLbeRKLdZTFLjzu
+VITE_RPC_ENDPOINT=https://api.devnet.solana.com
+```
+
+4. Deploy the project.
+5. Redeploy after changing `VITE_*` variables. Vite embeds them at build time.
+
+The live app may use a public or private Devnet RPC. The public Solana RPC is suitable for demos but can be rate-limited. A Vercel deployment without `VITE_RPC_ENDPOINT` uses `https://api.devnet.solana.com` automatically.
+
+Invoice payment links use query parameters, for example:
+
+```text
+https://patala-merchant-settlement.vercel.app/?invoice=<invoice-address>
+```
+
+No server route or API key is required for checkout. The deployment must remain public for static assets and wallet-browser RPC calls must be allowed by the configured RPC provider.
+
 ## Run tests
 
 Run Rust account-size and reference checks:
