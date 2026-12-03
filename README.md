@@ -172,7 +172,7 @@ For Anchor tests and deployment:
 On Windows, use an Ubuntu/WSL shell for Solana and Anchor commands. The repo can be reached through `/mnt/c/...`, for example:
 
 ```bash
-cd /mnt/c/Users/Batsi/Desktop/dev3pack-merchant-settlement
+cd ~/dev3pack-merchant-settlement.
 ```
 
 Install the JavaScript dependencies:
